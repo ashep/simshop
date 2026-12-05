@@ -104,9 +104,10 @@ the theme hides (or falls back for) whatever is missing:
 - `hero` — the home-page lead block: per-language `eyebrow`, `title` and `text`, plus an optional `images` list
   shown as a slideshow under the same text (auto-advances every 6 s, also arrows, dots and swipe; pauses on hover, in
   a hidden tab and under reduced motion). Without them the frontend uses the shop `title`/`description` and the first
-  product image. Each `images` entry is a bare filename or `{file, category}`; `category` (a `categories` id) is where
-  a click on that slide leads (`/catalog?category=<id>`). No category, or one dropped for having no products, links to
-  the whole catalog. The API always emits entries as `{file, category?}`.
+  product image. Each `images` entry is a bare filename or `{file, category, product}`; a click on the slide opens
+  `product` (a product id, its page) if set, else `category` (a `categories` id, `/catalog?category=<id>`). Neither,
+  or a category dropped for having no products, links to the whole catalog. The API always emits entries as
+  `{file, category?, product?}`.
 - `features` — the benefits strip: a list of `{icon, title, text}` with per-language `title`/`text`. `icon` is one of
   the frontend's glyph names (`hand`, `clock`, `box`, `truck`, `mail`, `shield`, `heart`, `star`, `gift`, `leaf`);
   unknown names render without an icon.

@@ -73,12 +73,14 @@ type CloudflareAnalytics struct {
 }
 
 // HeroImage is one hero slide: File is a bare filename under the data dir's
-// assets/ folder (served at GET /assets/{name}); Category optionally names a shop
-// category id the slide links to (its filtered catalog), unset = whole catalog.
-// In YAML a slide is either a bare filename or a `{file, category}` mapping.
+// assets/ folder (served at GET /assets/{name}); Product optionally names a
+// product id the slide links to (its page), else Category a shop category id
+// (its filtered catalog); neither = whole catalog. Neither is validated here.
+// In YAML a slide is either a bare filename or a `{file, category, product}` mapping.
 type HeroImage struct {
 	File     string `json:"file"`
 	Category string `json:"category,omitempty"`
+	Product  string `json:"product,omitempty"`
 }
 
 // UnmarshalYAML accepts both the bare-filename and the mapping form.
@@ -90,11 +92,12 @@ func (h *HeroImage) UnmarshalYAML(n *yaml.Node) error {
 	var raw struct {
 		File     string `yaml:"file"`
 		Category string `yaml:"category"`
+		Product  string `yaml:"product"`
 	}
 	if err := n.Decode(&raw); err != nil {
 		return err
 	}
-	*h = HeroImage{File: raw.File, Category: raw.Category}
+	*h = HeroImage{File: raw.File, Category: raw.Category, Product: raw.Product}
 	return nil
 }
 

@@ -952,6 +952,9 @@ components:
         category:
           type: string
           description: Shop category id a click on this slide leads to; unset links to the whole catalog.
+        product:
+          type: string
+          description: Product id a click on this slide leads to (its page); takes precedence over category.
 
     ShopFeature:
       type: object

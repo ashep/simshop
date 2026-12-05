@@ -86,6 +86,8 @@ shop:
       - h1.jpg
       - file: h2.jpg
         category: shelves
+      - file: h3.jpg
+        product: oak-shelf
   features:
     - icon: clock
       title:
@@ -191,6 +193,7 @@ func TestGetShop(main *testing.T) {
 			"images": []any{
 				map[string]any{"file": "h1.jpg"},
 				map[string]any{"file": "h2.jpg", "category": "shelves"},
+				map[string]any{"file": "h3.jpg", "product": "oak-shelf"},
 			},
 		}, body["hero"])
 		assert.Equal(t, []any{map[string]any{

@@ -332,8 +332,9 @@ changes that contract — update the README and the theme together. Locally `fro
 Storefront content in `shop.yaml` (`announcement`, `announcement_page`, `menu`, `hero`, `features`, `story`, `gallery`)
 is optional and passed through as-is; image fields are bare `assets/` filenames, not validated. `hero.images` is a
 slideshow (rotated by the theme); there is no single `hero.image` field. Each slide is a `HeroImage` (custom
-`UnmarshalYAML`: bare filename or `{file, category}`; JSON always `{file, category?}`); a click on a slide's
-`img[data-href]` opens its category's catalog, unknown/dropped ids fall back to `/catalog`. `Category` has a custom
+`UnmarshalYAML`: bare filename or `{file, category, product}` — a new key goes into its `raw` struct too; JSON
+always `{file, category?, product?}`); a click on a slide's `img[data-href]` opens its `product` page, else its
+category's catalog; unknown/dropped ids fall back to `/catalog`. `Category` has a custom
 `UnmarshalYAML`: YAML keeps language keys flat (`{id, en, uk}`), so `id` is reserved — a new non-language key must be
 added to `categoryReservedKeys` or it becomes a bogus language. Social `links` is a flat list shared by all languages
 (not a per-language map) and renders **only in the footer**, as text; `links[].icon` is used just to find the Instagram

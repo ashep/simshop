@@ -543,6 +543,8 @@ shop:
       - h1.jpg
       - file: h2.jpg
         category: shelves
+      - file: h3.jpg
+        product: oak-shelf
   features:
     - icon: clock
       title:
@@ -606,7 +608,11 @@ shop:
 		assert.Equal(t, "Studio", cat.Shop.Hero.Eyebrow["en"])
 		assert.Equal(t, "Objects made by hand", cat.Shop.Hero.Title["en"])
 		assert.Equal(t, "Shelves and vases", cat.Shop.Hero.Text["en"])
-		assert.Equal(t, []*shop.HeroImage{{File: "h1.jpg"}, {File: "h2.jpg", Category: "shelves"}}, cat.Shop.Hero.Images)
+		assert.Equal(t, []*shop.HeroImage{
+			{File: "h1.jpg"},
+			{File: "h2.jpg", Category: "shelves"},
+			{File: "h3.jpg", Product: "oak-shelf"},
+		}, cat.Shop.Hero.Images)
 		require.Len(t, cat.Shop.Features, 1)
 		assert.Equal(t, "clock", cat.Shop.Features[0].Icon)
 		assert.Equal(t, "2 to 7 days", cat.Shop.Features[0].Title["en"])
