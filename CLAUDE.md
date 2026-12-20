@@ -58,6 +58,8 @@ Commands: `order list [--status csv]`, `order get <id>`, `order set-status <stat
   through the `s` picker (no per-status shortcuts, by request), which calls `order.ShouldApplyOperatorTransition`
   directly (that package is stdlib-only) — don't copy the transition map into `cli`. Tests drive the model by feeding `Update` and running returned cmds; never run `Init()`'s batch — it
   contains the 30s refresh tick and blocks.
+  The picker serves two purposes (`pickerFor`: status target or receipt kind) — Enter on a receipt kind must never
+  PATCH a status. `c` (receipt) was once a removed per-status shortcut (cancel); it is now the approved receipt key.
   The dashboard screen (`tui_dashboard.go`, `tab` toggles orders⇄dashboard) is a second screen in the same model; it
   reloads `GET /stats` on every `tab` into it (`openDashboard` → `loadStats`) and drops a `statsMsg` whose period no
   longer matches (stale reply after `p`).
@@ -158,7 +160,9 @@ a scheme and host.
 **not** add delegating `order.Service` methods for every new `Reader` method — only proxy what `orderService` needs;
 other consumers (workers) take `order.Reader` directly.
 
-`order.Service`'s `Notify` fires **only after a successful commit**. `RecordInvoiceEvent` dispatches only on a
+`order.Service`'s `Notify` fires **only after a successful commit**. A receipt event (`Service.AddReceipt`) carries
+`Receipt` with **`Status == ""`** — GA4/Meta notifiers filter on `paid`/`refunded` and rely on that to ignore it;
+never put the order's current status there (it would re-report a purchase). `RecordInvoiceEvent` dispatches only on a
 non-empty `newStatus` (forward transition).
 
 ### internal/geo
@@ -189,8 +193,9 @@ Both implement `order.Notifier`, non-blocking `Notify` (full buffer/closed chann
 background retry worker (≤3 attempts; 4xx≠429 permanent; 429 clamped `[1s,30s]`; else fixed backoff schedule).
 
 Resend's status filter (only `paid`, `processing`, `shipped`, `delivered`, `refund_requested`, `refunded` dispatch)
-is duplicated in `internal/app/email_validate.go`'s `notifyStatuses` for the startup `en.md` check — **edit both
-together**.
+and its `receiptTemplates` (`sale`→`receipt`, `refund`→`refund_receipt`) are duplicated in
+`internal/app/email_validate.go`'s `notifyStatuses` for the startup `en.md` check — **edit both together**. Telegram
+drops receipt events (the operator added the receipt themselves).
 
 `resend.TemplateStore`: Markdown → HTML via `goldmark` **after** `text/template` substitution (so customer names
 with markdown chars aren't mangled). Lang fallback `(status, lang)` → `(status, "en")`.
@@ -233,6 +238,10 @@ self-documenting and immutable to YAML renames) — `handler.CreateOrder` resolv
 rejects with `order.ErrPromoCodeUsed` (→ 400) if a **non-`cancelled`** order matches. `new` must count — it's the
 state of a concurrent order between tx1 and tx2, so excluding it reopens the race. Functests creating 2+ orders on
 the shared Monobank stub rely on it returning a distinct `invoiceId` per call (derived from `reference`).
+
+`Writer.AddReceipt` (on `OperatorWriter`, not a new `NewService` arg — that has ~55 call sites): row lock →
+`order.ReceiptAllowed` → URL lookup across **all** orders → insert; the unique index on `order_receipts.url` is the
+backstop for a concurrent add (23505 → `*order.DuplicateReceiptError`). Append-only by design (no edit/delete).
 
 `Writer.UpdateStatusByOperator` writes `tracking_number` write-once via a `CASE WHEN` SQL guard (defense-in-depth;
 handler already enforces "tracking required iff `shipped`").

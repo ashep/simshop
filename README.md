@@ -554,6 +554,10 @@ receive time), `created_at`. A `UNIQUE (invoice_id, provider, status, event_at)`
 webhook replays. The "current" invoice status for an order is the row with the largest `event_at` (with `created_at`
 as a tiebreaker for the pathological case of two distinct rows sharing a `modifiedDate`).
 
+`order_receipts` columns: `id` (uuid v7, default), `order_id` (FK to `orders.id`), `kind` (`sale` or `refund`,
+CHECK constraint), `url` (unique across all orders — a receipt belongs to exactly one order), `created_at`. Rows are
+append-only; see [Order receipts](#order-receipts).
+
 `invoice_status` enum values: `processing`, `hold`, `paid`, `failed`, `reversed`. Monobank's webhook statuses map onto
 these via `monobankStatusToInvoiceStatus` (`success → paid`, `failure | expired → failed`, `created → no row`).
 
@@ -660,6 +664,32 @@ current status is treated as a no-op idempotent success (HTTP 200, no extra `ord
 
 The `tracking_number` is **not** exposed by the public `GET /orders/{id}` endpoint (which returns only `status`); it
 surfaces through the customer email (`shipped` template) and the Telegram operator feed.
+
+#### Order receipts
+
+`POST /orders/{id}/receipts` attaches a fiscal receipt link (issued by the operator in an external cash register) to an
+order and emails it to the customer. Authenticated like `PATCH /orders/{id}/status` (`server.api_key`) and registered
+only when it is set.
+
+```json
+{"kind": "sale", "url": "https://receipts.example/check/123"}
+```
+
+- `kind` — `sale` (after payment) or `refund` (when the money goes back).
+- `url` — trimmed, then must be an absolute `http(s)` URL with a host; max 500 characters.
+
+A `sale` receipt needs the order in `paid`, `processing`, `shipped`, `delivered`, `refund_requested`, `returned` or
+`refunded`; a `refund` receipt needs `refund_requested`, `returned` or `refunded`. The check runs under a row lock.
+A URL already attached to **any** order (this one or another) is rejected, which also catches pasting the previous
+order's link. Receipts can't be edited or deleted: a wrong link is fixed by adding the right one (the customer gets a
+second email). Adding one bumps `orders.updated_at`; an order may hold any number of receipts of either kind.
+
+**Responses:** `201 {"id", "kind", "url", "created_at"}`; `400` bad body, kind or URL (`"invalid url"`); `401`; `404`
+`"order not found"`; `409` `"receipt not allowed in status <status>"` or `"receipt already added to order <id>"`.
+
+Receipts appear in `GET /orders` as `receipts` (oldest first, always an array). The customer email uses the
+`receipt` (sale) or `refund_receipt` (refund) template — see
+[Customer email notifications](#customer-email-notifications-resend). Telegram, GA4 and Meta ignore receipts.
 
 #### Monobank webhook
 
@@ -794,7 +824,8 @@ update via `getUpdates`.
 ### Customer email notifications (Resend)
 
 Optional. When configured, the service sends a transactional email to the customer's address whenever their order
-transitions to `paid`, `processing`, `shipped`, `delivered`, `refund_requested`, or `refunded`. Useful for confirming
+transitions to `paid`, `processing`, `shipped`, `delivered`, `refund_requested`, or `refunded`, and whenever the
+operator attaches a receipt. Useful for confirming
 payment, signalling that the order is being prepared, tracking shipping, and acknowledging refund flows without
 standing up a separate notification system.
 
@@ -834,7 +865,12 @@ Available template variables: `.OrderID` (full UUID), `.OrderShortID` (first 13 
 `Attrs` a slice of `{Name, Value}`, `Total` the formatted line amount before discount),
 `.Total` (formatted, e.g. `"49.99 USD"`), `.StatusNote` (operator note, e.g. tracking number for `shipped`),
 `.ShopName` (in customer's language), `.OrderURL` (resolved from `mail.order_url`), `.SiteURL` (scheme and host of
-`.OrderURL`, no trailing slash — for absolute asset links).
+`.OrderURL`, no trailing slash — for absolute asset links), `.ReceiptURL` (the receipt link; set only in the receipt
+emails).
+
+**Receipt emails.** Attaching a receipt renders `emails/receipt/{lang}.md` for a `sale` receipt and
+`emails/refund_receipt/{lang}.md` for a `refund` one, with the same variables (`.StatusNote` and `.TrackingNumber`
+empty) plus `.ReceiptURL`.
 
 **Layout.** The Markdown body is rendered to bare HTML. An optional `{data_dir}/emails/layout.html` wraps it: an
 `html/template` that sees every variable above plus `.Subject`, `.Lang` and `.Content` (the rendered body), e.g.
@@ -845,9 +881,9 @@ templates is dropped by the Markdown renderer, so markup goes in the layout, not
 **Languages.** The customer's checkout language is persisted on the order and used to look up
 `emails/{status}/{lang}.md`. If a language file is missing, the notifier falls back to `emails/{status}/en.md`.
 
-**Required at startup.** When `resend.api_key` is set, `emails/{status}/en.md` must exist for every notify-on
-status (`paid`, `processing`, `shipped`, `delivered`, `refund_requested`, `refunded`). The service refuses to start
-otherwise.
+**Required at startup.** When `resend.api_key` is set, `en.md` must exist for every notify-on status (`paid`,
+`processing`, `shipped`, `delivered`, `refund_requested`, `refunded`) and for both receipt emails (`receipt`,
+`refund_receipt`). The service refuses to start otherwise.
 
 **Failure handling.** Best-effort, like the Telegram notifier: events queue in a 256-event in-memory buffer drained
 by a single background worker. Transient failures (5xx, 429) retry up to three times with 1s/2s backoff (or honor
@@ -942,17 +978,19 @@ simshop [--shop NAME] [--config PATH] [--json] order list   [--status a,b|all]
 
 - `tui` (or bare `simshop`) — full-screen interactive order browser in the spirit of k9s. Shows the same active
   orders as `order list` (newest first, color-coded by status, auto-refreshed every 30 s) with per-status counters.
-  Keys: `↑↓`/`jk` move, `enter` opens the order card (customer, delivery, items, notes, invoices, history; `J`/`K`
-  step to the next/previous order), `/` searches by name, phone, city, id, tracking or promo code, `a` toggles
+  Keys: `↑↓`/`jk` move, `enter` opens the order card (customer, delivery, items, notes, invoices, receipts, history;
+  `J`/`K` step to the next/previous order), `/` searches by name, phone, city, id, tracking or promo code, `a` toggles
   active/all, `s` changes the status — only transitions the backend allows are offered; `shipped` asks for the
-  tracking number, every change asks for an optional note — `y` copies the order id, `r` refreshes, `q` quits.
+  tracking number, every change asks for an optional note — `c` attaches a receipt link (asks sale/refund only when
+  the order's status allows both, then the URL; the backend emails it to the customer), `y` copies the order id, `r`
+  refreshes, `q` quits.
   `tab` switches to the visit dashboard (needs the Cloudflare setup behind `GET /stats`): a bar chart of daily
   visits with total and daily average, and a table of the most viewed products. On it `p` cycles the period
   7 → 14 → 30 days, `r` refreshes, `tab` returns to the orders, `q` quits.
 - `order list` — list orders, newest first. By default only active orders are shown, hiding the closed statuses
   `delivered`, `cancelled`, and `refunded`; `returned` is always listed since the refund is still pending.
   `--status paid,shipped` filters to the given statuses; `--status all` shows every order including closed ones.
-- `order get <id>` — show one order's full record (attributes, history, invoices).
+- `order get <id>` — show one order's full record (attributes, history, receipts).
 - `order set-status <status> <id> [<id>...]` — change the status of one or more orders. The status comes first,
   followed by any number of order ids, e.g. `order set-status cancelled 019e9de8-c3c0 019e9dd7-0740`. `status` must be
   one of `processing`, `shipped`, `delivered`, `cancelled`, `refund_requested`, `returned`, `refunded`. `--tracking`
