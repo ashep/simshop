@@ -364,7 +364,9 @@ Env vars (`SIMSHOP_*`/`APP_*`) are loaded **before** `config.yaml`, so they can'
 another DB with an overlay file via `APP_CONFIG_PATH` (loaded after `config.yaml`). Checking the theme in the desktop
 browser pane requires the pane to be **visible**: init waits two `requestAnimationFrame`s, which never fire while hidden.
 
-`Caddyfile`: `/api*` reverse-proxied to `:9000` with `/api` stripped; `/product/{id}` and `/{lang}/product/{id}` route
+`Caddyfile`: `/api*` reverse-proxied to `:9000` with `/api` stripped; `/assets/*` proxied to `:9000` as-is (email
+layouts link `{SiteURL}/assets/…`; it must stay before `@images`, which looks files up in `/frontend` and 404s — that
+broke every email logo once); `/product/{id}` and `/{lang}/product/{id}` route
 to backend `ServeProductPreview` for bots (User-Agent regex; the lang form is rewritten to `/product/{lang}/{id}`, since
 the backend can't register lang-first) vs `product.html` for humans; SPA fallback to `index.html`. Storefront URLs are
 path-based and language-prefixed (`/<lang>/`, `/<lang>/catalog/<category>`, `/<lang>/product/<id>`,

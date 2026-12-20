@@ -874,8 +874,8 @@ empty) plus `.ReceiptURL`.
 
 **Layout.** The Markdown body is rendered to bare HTML. An optional `{data_dir}/emails/layout.html` wraps it: an
 `html/template` that sees every variable above plus `.Subject`, `.Lang` and `.Content` (the rendered body), e.g.
-`<img src="{{ .SiteURL }}/api/assets/logo.png">…{{ .Content }}` (behind the bundled Caddy the API, assets included,
-lives under `/api`; a bare `/assets/*.png` is looked up in `/frontend`). Put a `<style>` block in it to style the body's tables,
+`<img src="{{ .SiteURL }}/assets/logo.png">…{{ .Content }}` (the bundled Caddy serves `data_dir/assets` at both
+`/assets/` and `/api/assets/`). Put a `<style>` block in it to style the body's tables,
 links and so on; mail clients ignore external stylesheets. The plain-text part is always the raw Markdown. Raw HTML in
 templates is dropped by the Markdown renderer, so markup goes in the layout, not the `.md` files.
 
@@ -1029,7 +1029,8 @@ Contract a theme must follow:
 - **Analytics.** Loading the Cloudflare Web Analytics beacon (using `cloudflare_analytics.token` from `GET /shop`) is
   the theme's job; the backend only reads the collected data for `GET /stats`.
 - **API base.** The API is reachable at `<origin>/api` (prefix stripped before the Go server); brand files at
-  `<origin>/api/assets/<file>`.
+  `<origin>/api/assets/<file>`, and also at `<origin>/assets/<file>` (proxied to the same backend route), so
+  `/assets/` is reserved: a theme file under `/frontend/assets/` is never served.
 - **Caching.** Images and video (`jpg jpeg png gif webp svg ico mp4`) get `max-age=86400`; `.js`/`.css` `no-cache`;
   `.html` `no-store`. Everything else is served as-is.
 
@@ -1049,6 +1050,7 @@ The published artifact is a single Docker image (`Dockerfile`) built on the Cadd
   query-string URLs are 301-redirected to path URLs; `/product/<id>` and `/<lang>/product/<id>` are served by the
   backend's social-crawler preview (`GET /product/{id}`, `GET /product/{lang}/{id}`, `ServeProductPreview`) for bots
   and rewritten to `product.html` for humans (distinguished by a User-Agent regex); `/order/status` (optionally
-  language-prefixed) is rewritten to `order-status.html`;
+  language-prefixed) is rewritten to `order-status.html`; `/assets/*` is proxied to the backend's
+  `GET /assets/{path...}` (before the image handler, which would look it up in `/frontend`);
   images, JS, CSS, and HTML are served from `/frontend` with per-type cache headers; every other path falls back to
   `index.html` for client-side routing.

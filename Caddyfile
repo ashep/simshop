@@ -59,6 +59,12 @@
         @orderStatus path_regexp ^(/[a-z]{2})?/order/status$
         rewrite @orderStatus /order-status.html
 
+        # Backend assets at their own path too, so links outside the theme (email layouts) can use
+        # <site>/assets/<file>. Must come before @images, which would look the file up in /frontend.
+        handle /assets/* {
+            reverse_proxy 127.0.0.1:9000
+        }
+
         @images path *.jpg *.jpeg *.png *.gif *.webp *.svg *.ico *.mp4
         handle @images {
             root * /frontend
