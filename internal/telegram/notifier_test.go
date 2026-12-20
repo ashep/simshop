@@ -165,9 +165,9 @@ func TestNotifier(main *testing.T) {
 			Status:  "new",
 		})
 
-		got := waitForCalls(t, s, 1, time.Second)
+		waitForCalls(t, s, 1, time.Second)
 		time.Sleep(50 * time.Millisecond) // a second (receipt) message would have arrived by now
-		got = s.snapshot()
+		got := s.snapshot()
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0].text, "*New order*")
 	})
