@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -252,6 +253,19 @@ const listInvoicesSQL = `SELECT order_id::text, provider, id, page_url, amount, 
 	WHERE order_id = ANY($1::uuid[])
 	ORDER BY created_at ASC`
 
+const listReceiptsSQL = `SELECT order_id::text, id::text, kind, url, created_at
+	FROM order_receipts
+	WHERE order_id = ANY($1::uuid[])
+	ORDER BY created_at, id`
+
+const findReceiptOrderSQL = `SELECT order_id::text FROM order_receipts WHERE url = $1`
+
+const insertReceiptSQL = `INSERT INTO order_receipts (order_id, kind, url)
+	VALUES ($1::uuid, $2, $3)
+	RETURNING id::text, created_at`
+
+const touchOrderSQL = `UPDATE orders SET updated_at = CURRENT_TIMESTAMP WHERE id = $1::uuid`
+
 const getOrderStatusSQL = `SELECT status::text FROM orders WHERE id = $1::uuid`
 
 const updateOrderStatusSQL = `UPDATE orders
@@ -338,6 +352,7 @@ func (r *Reader) List(ctx context.Context, statuses []string) ([]order.Record, e
 		rec.Items = []order.Item{}
 		rec.History = []order.HistoryEntry{}
 		rec.Invoices = []order.Invoice{}
+		rec.Receipts = []order.Receipt{}
 		out = append(out, rec)
 		ids = append(ids, rec.ID)
 	}
@@ -405,7 +420,34 @@ func (r *Reader) List(ctx context.Context, statuses []string) ([]order.Record, e
 		return nil, fmt.Errorf("iter order_invoices: %w", err)
 	}
 
+	if err := r.loadReceipts(ctx, ids, indexByID); err != nil {
+		return nil, err
+	}
+
 	return out, nil
+}
+
+// loadReceipts fills Receipts of the records in byID, whose keys are ids.
+func (r *Reader) loadReceipts(ctx context.Context, ids []string, byID map[string]*order.Record) error {
+	rows, err := r.db.Query(ctx, listReceiptsSQL, ids)
+	if err != nil {
+		return fmt.Errorf("query order_receipts: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var orderID string
+		var rc order.Receipt
+		if err := rows.Scan(&orderID, &rc.ID, &rc.Kind, &rc.URL, &rc.CreatedAt); err != nil {
+			return fmt.Errorf("scan order_receipt: %w", err)
+		}
+		if rec, ok := byID[orderID]; ok {
+			rec.Receipts = append(rec.Receipts, rc)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iter order_receipts: %w", err)
+	}
+	return nil
 }
 
 // loadItems fills Items (with their attrs) of the records in byID, whose keys
@@ -531,6 +573,7 @@ func (r *Reader) GetByID(ctx context.Context, id string) (*order.Record, error) 
 	rec.Items = []order.Item{}
 	rec.History = []order.HistoryEntry{}
 	rec.Invoices = []order.Invoice{}
+	rec.Receipts = []order.Receipt{}
 
 	ids := []string{rec.ID}
 
@@ -577,6 +620,10 @@ func (r *Reader) GetByID(ctx context.Context, id string) (*order.Record, error) 
 	iRows.Close()
 	if err := iRows.Err(); err != nil {
 		return nil, fmt.Errorf("iter order_invoices: %w", err)
+	}
+
+	if err := r.loadReceipts(ctx, ids, map[string]*order.Record{rec.ID: &rec}); err != nil {
+		return nil, err
 	}
 
 	return &rec, nil
@@ -648,6 +695,68 @@ func (w *Writer) UpdateStatusByOperator(
 		return false, fmt.Errorf("commit tx: %w", err)
 	}
 	return true, nil
+}
+
+// AddReceipt attaches a receipt to an order in a single transaction. The order
+// row is locked FOR UPDATE so the status check is authoritative against
+// concurrent status changes; ReceiptAllowed is re-checked against the locked
+// status. A URL already stored on any order is rejected with
+// *order.DuplicateReceiptError naming that order; the unique index on
+// order_receipts.url backs this up against two concurrent adds of one URL.
+//
+// Returns order.ErrNotFound when the order does not exist and
+// *order.ReceiptNotAllowedError when its status does not allow kind.
+func (w *Writer) AddReceipt(ctx context.Context, orderID, kind, url string) (order.Receipt, error) {
+	tx, err := w.db.Begin(ctx)
+	if err != nil {
+		return order.Receipt{}, fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() {
+		// Rollback after Commit is a no-op (returns ErrTxClosed); ignore it.
+		_ = tx.Rollback(ctx)
+	}()
+
+	var current string
+	if err := tx.QueryRow(ctx, lockOrderStatusSQL, orderID).Scan(&current); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return order.Receipt{}, order.ErrNotFound
+		}
+		return order.Receipt{}, fmt.Errorf("lock order: %w", err)
+	}
+	if !order.ReceiptAllowed(kind, current) {
+		return order.Receipt{}, &order.ReceiptNotAllowedError{Status: current}
+	}
+
+	var holder string
+	err = tx.QueryRow(ctx, findReceiptOrderSQL, url).Scan(&holder)
+	switch {
+	case err == nil:
+		return order.Receipt{}, &order.DuplicateReceiptError{OrderID: holder}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return order.Receipt{}, fmt.Errorf("find receipt: %w", err)
+	}
+
+	rc := order.Receipt{Kind: kind, URL: url}
+	if err := tx.QueryRow(ctx, insertReceiptSQL, orderID, kind, url).Scan(&rc.ID, &rc.CreatedAt); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			// A concurrent add of the same URL committed first. The tx is
+			// aborted, so look the holder up outside it (best effort).
+			_ = tx.Rollback(ctx)
+			dup := &order.DuplicateReceiptError{}
+			_ = w.db.QueryRow(ctx, findReceiptOrderSQL, url).Scan(&dup.OrderID)
+			return order.Receipt{}, dup
+		}
+		return order.Receipt{}, fmt.Errorf("insert order_receipt: %w", err)
+	}
+	if _, err := tx.Exec(ctx, touchOrderSQL, orderID); err != nil {
+		return order.Receipt{}, fmt.Errorf("touch order: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return order.Receipt{}, fmt.Errorf("commit tx: %w", err)
+	}
+	return rc, nil
 }
 
 // RecordInvoiceEvent persists evt and recomputes the order's payment status

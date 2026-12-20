@@ -60,6 +60,12 @@ func (m *operatorWriterMock) UpdateStatusByOperator(
 	return args.Bool(0), args.Error(1)
 }
 
+func (m *operatorWriterMock) AddReceipt(ctx context.Context, orderID, kind, url string) (Receipt, error) {
+	args := m.Called(ctx, orderID, kind, url)
+	v, _ := args.Get(0).(Receipt)
+	return v, args.Error(1)
+}
+
 // notifierMock satisfies order.Notifier and records each Notify call.
 type notifierMock struct{ mock.Mock }
 
@@ -575,5 +581,56 @@ func TestPromoLabel(main *testing.T) {
 	main.Run("PadsCents", func(t *testing.T) {
 		p := &Promo{Code: "TEN", Percent: 10, Discount: 705}
 		assert.Equal(t, "TEN (−10%, −7.05 USD)", p.Label("USD"))
+	})
+}
+
+func TestServiceAddReceipt(main *testing.T) {
+	const id = "018f4e3a-0000-7000-8000-000000000001"
+	const url = "https://r.example/1"
+
+	main.Run("OK", func(t *testing.T) {
+		ow := &operatorWriterMock{}
+		n := &notifierMock{}
+		rcpt := Receipt{ID: "r1", Kind: ReceiptKindSale, URL: url}
+		ow.On("AddReceipt", mock.Anything, id, ReceiptKindSale, url).Return(rcpt, nil)
+		n.On("Notify", mock.Anything, NotificationEvent{OrderID: id, Receipt: &rcpt}).Return()
+
+		svc := NewService(&writerMock{}, &readerMock{}, &invoiceWriterMock{}, &invoiceEventWriterMock{}, ow, n)
+		got, err := svc.AddReceipt(context.Background(), id, ReceiptKindSale, url)
+		require.NoError(t, err)
+		assert.Equal(t, rcpt, got)
+		ow.AssertExpectations(t)
+		n.AssertExpectations(t)
+	})
+
+	main.Run("WriterErrorNoNotify", func(t *testing.T) {
+		ow := &operatorWriterMock{}
+		n := &notifierMock{}
+		ow.On("AddReceipt", mock.Anything, id, ReceiptKindSale, url).
+			Return(Receipt{}, &DuplicateReceiptError{OrderID: "o2"})
+
+		svc := NewService(&writerMock{}, &readerMock{}, &invoiceWriterMock{}, &invoiceEventWriterMock{}, ow, n)
+		_, err := svc.AddReceipt(context.Background(), id, ReceiptKindSale, url)
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, ErrReceiptDuplicate))
+		assert.Equal(t, "receipt already added to order o2", err.Error())
+		n.AssertNotCalled(t, "Notify", mock.Anything, mock.Anything)
+	})
+
+	main.Run("NotAllowedError", func(t *testing.T) {
+		err := error(&ReceiptNotAllowedError{Status: "awaiting_payment"})
+		assert.True(t, errors.Is(err, ErrReceiptNotAllowed))
+		assert.False(t, errors.Is(err, ErrReceiptDuplicate))
+		assert.Equal(t, "receipt not allowed in status awaiting_payment", err.Error())
+	})
+
+	main.Run("NilNotifier", func(t *testing.T) {
+		ow := &operatorWriterMock{}
+		ow.On("AddReceipt", mock.Anything, id, ReceiptKindRefund, url).
+			Return(Receipt{ID: "r2", Kind: ReceiptKindRefund, URL: url}, nil)
+
+		svc := NewService(&writerMock{}, &readerMock{}, &invoiceWriterMock{}, &invoiceEventWriterMock{}, ow, nil)
+		_, err := svc.AddReceipt(context.Background(), id, ReceiptKindRefund, url)
+		require.NoError(t, err)
 	})
 }

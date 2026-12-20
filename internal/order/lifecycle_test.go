@@ -153,3 +153,26 @@ func TestShouldApplyOperatorTransition(main *testing.T) {
 		})
 	}
 }
+
+func TestReceiptAllowed(main *testing.T) {
+	sale := map[string]bool{
+		"paid": true, "processing": true, "shipped": true, "delivered": true,
+		"refund_requested": true, "returned": true, "refunded": true,
+	}
+	refund := map[string]bool{"refund_requested": true, "returned": true, "refunded": true}
+	statuses := []string{
+		"new", "awaiting_payment", "payment_processing", "payment_hold", "paid", "processing",
+		"cancelled", "shipped", "delivered", "refund_requested", "returned", "refunded",
+	}
+	for _, st := range statuses {
+		main.Run(ReceiptKindSale+"/"+st, func(t *testing.T) {
+			assert.Equal(t, sale[st], ReceiptAllowed(ReceiptKindSale, st))
+		})
+		main.Run(ReceiptKindRefund+"/"+st, func(t *testing.T) {
+			assert.Equal(t, refund[st], ReceiptAllowed(ReceiptKindRefund, st))
+		})
+	}
+	main.Run("UnknownKind", func(t *testing.T) {
+		assert.False(t, ReceiptAllowed("x", "paid"))
+	})
+}

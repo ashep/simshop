@@ -34,6 +34,56 @@ var ErrTransitionNotAllowed = errors.New("transition not allowed")
 // it to 400.
 var ErrPromoCodeUsed = errors.New("promo code already used")
 
+// Receipt kinds, kept in sync with the CHECK constraint on order_receipts.kind.
+const (
+	ReceiptKindSale   = "sale"
+	ReceiptKindRefund = "refund"
+)
+
+// ErrReceiptNotAllowed is matched (via errors.Is) by *ReceiptNotAllowedError:
+// a receipt of the requested kind can't be attached in the order's current
+// status (see ReceiptAllowed). The handler maps it to 409.
+var ErrReceiptNotAllowed = errors.New("receipt not allowed")
+
+// ReceiptNotAllowedError carries the order status that rejected the receipt.
+type ReceiptNotAllowedError struct {
+	Status string
+}
+
+func (e *ReceiptNotAllowedError) Error() string {
+	return "receipt not allowed in status " + e.Status
+}
+
+func (e *ReceiptNotAllowedError) Is(target error) bool { return target == ErrReceiptNotAllowed }
+
+// ErrReceiptDuplicate is matched (via errors.Is) by *DuplicateReceiptError:
+// the receipt URL is already attached to an order (this one or another). The
+// handler maps it to 409.
+var ErrReceiptDuplicate = errors.New("receipt already added")
+
+// DuplicateReceiptError names the order that already holds the receipt URL.
+// OrderID may be empty when a concurrent insert won and the lookup failed.
+type DuplicateReceiptError struct {
+	OrderID string
+}
+
+func (e *DuplicateReceiptError) Error() string {
+	if e.OrderID == "" {
+		return "receipt already added"
+	}
+	return "receipt already added to order " + e.OrderID
+}
+
+func (e *DuplicateReceiptError) Is(target error) bool { return target == ErrReceiptDuplicate }
+
+// Receipt is a fiscal receipt link attached to an order by the operator.
+type Receipt struct {
+	ID        string
+	Kind      string // ReceiptKindSale or ReceiptKindRefund
+	URL       string
+	CreatedAt time.Time
+}
+
 // Attr is a single selected attribute on an order item, ready to be persisted
 // as a row in the order_attrs table.
 type Attr struct {
@@ -67,15 +117,22 @@ type Invoice struct {
 	Currency string // alpha-3 (e.g. "UAH")
 }
 
-// NotificationEvent is a single status-change notification dispatched by Service
-// to an optional Notifier after a successful order_history insert. Status holds
-// the new order_status as text; Note is optional human-readable context (e.g.
-// the rendered Monobank webhook note for a payment transition).
+// NotificationEvent is a single notification dispatched by Service to an
+// optional Notifier after a successful commit. Exactly one of Status and
+// Receipt is set:
+//
+//   - a status change (after an order_history insert): Status holds the new
+//     order_status as text; Note is optional human-readable context (e.g. the
+//     rendered Monobank webhook note for a payment transition).
+//   - a receipt attached by the operator: Receipt is set and Status is "".
+//     Status must stay empty — notifiers that react to statuses (analytics)
+//     rely on it to ignore receipt events.
 type NotificationEvent struct {
 	OrderID        string
 	Status         string
 	Note           string
-	TrackingNumber string // populated only on the "shipped" event from Service.UpdateStatus
+	TrackingNumber string   // populated only on the "shipped" event from Service.UpdateStatus
+	Receipt        *Receipt // set only on a receipt event; Status is "" then
 }
 
 // Notifier is the consumer side of NotificationEvent. Implementations must be
@@ -185,6 +242,7 @@ type Record struct {
 	Items          []Item         // in cart order; never nil
 	History        []HistoryEntry // chronological, oldest first; never nil
 	Invoices       []Invoice      // never nil; possibly empty
+	Receipts       []Receipt      // chronological; never nil, possibly empty
 }
 
 // Units returns how many product units the order holds across its items.
@@ -253,11 +311,18 @@ type InvoiceEventWriter interface {
 // with a nil error means the order was already at target under the lock
 // (concurrent same-target write); the caller MUST NOT dispatch a notification
 // in that case.
+//
+// AddReceipt attaches a receipt in a single transaction: SELECT … FOR UPDATE on
+// the order row, check ReceiptAllowed against the locked status (else
+// *ReceiptNotAllowedError), reject a URL already stored on any order
+// (*DuplicateReceiptError), insert, bump orders.updated_at. Returns ErrNotFound
+// when the order doesn't exist.
 type OperatorWriter interface {
 	UpdateStatusByOperator(
 		ctx context.Context,
 		orderID, target, note, trackingNumber string,
 	) (applied bool, err error)
+	AddReceipt(ctx context.Context, orderID, kind, url string) (Receipt, error)
 }
 
 // Service submits orders via a Writer, attaches invoices via an InvoiceWriter,
@@ -383,4 +448,19 @@ func (s *Service) UpdateStatus(
 		s.n.Notify(ctx, evt)
 	}
 	return applied, nil
+}
+
+// AddReceipt attaches a receipt of kind with url to the order and, on success,
+// dispatches a receipt NotificationEvent (Status ""). The caller validates kind
+// and url at the request layer; the writer is the authority on whether the
+// order's status allows the kind and whether the URL is already taken.
+func (s *Service) AddReceipt(ctx context.Context, orderID, kind, url string) (Receipt, error) {
+	rcpt, err := s.ow.AddReceipt(ctx, orderID, kind, url)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if s.n != nil {
+		s.n.Notify(ctx, NotificationEvent{OrderID: orderID, Receipt: &rcpt})
+	}
+	return rcpt, nil
 }

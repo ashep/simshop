@@ -102,3 +102,22 @@ func InvoiceStatusToOrderStatus(s string) (status string, ok bool) {
 	}
 	return "", false
 }
+
+// receiptStatuses lists, per receipt kind, the order statuses in which an
+// operator may attach a receipt of that kind: a sale receipt once the order is
+// paid (and anywhere along fulfillment or a refund), a refund receipt only
+// while the money is going or has gone back.
+var receiptStatuses = map[string]map[string]bool{
+	ReceiptKindSale: {
+		"paid": true, "processing": true, "shipped": true, "delivered": true,
+		"refund_requested": true, "returned": true, "refunded": true,
+	},
+	ReceiptKindRefund: {"refund_requested": true, "returned": true, "refunded": true},
+}
+
+// ReceiptAllowed reports whether a receipt of kind may be attached to an order
+// in status. Unknown kinds are never allowed. The handler, the writer (under
+// the row lock) and the CLI all rely on this single rule.
+func ReceiptAllowed(kind, status string) bool {
+	return receiptStatuses[kind][status]
+}

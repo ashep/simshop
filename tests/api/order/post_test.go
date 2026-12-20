@@ -129,7 +129,7 @@ func truncateOrders(t *testing.T, dsn string) {
 	require.NoError(t, err)
 	defer pool.Close()
 	_, err = pool.Exec(t.Context(),
-		"TRUNCATE invoice_history, order_attrs, order_invoices, order_history, orders RESTART IDENTITY CASCADE")
+		"TRUNCATE invoice_history, order_receipts, order_attrs, order_invoices, order_history, orders RESTART IDENTITY CASCADE")
 	require.NoError(t, err)
 }
 
