@@ -874,7 +874,8 @@ empty) plus `.ReceiptURL`.
 
 **Layout.** The Markdown body is rendered to bare HTML. An optional `{data_dir}/emails/layout.html` wraps it: an
 `html/template` that sees every variable above plus `.Subject`, `.Lang` and `.Content` (the rendered body), e.g.
-`<img src="{{ .SiteURL }}/assets/logo.png">…{{ .Content }}`. Put a `<style>` block in it to style the body's tables,
+`<img src="{{ .SiteURL }}/api/assets/logo.png">…{{ .Content }}` (behind the bundled Caddy the API, assets included,
+lives under `/api`; a bare `/assets/*.png` is looked up in `/frontend`). Put a `<style>` block in it to style the body's tables,
 links and so on; mail clients ignore external stylesheets. The plain-text part is always the raw Markdown. Raw HTML in
 templates is dropped by the Markdown renderer, so markup goes in the layout, not the `.md` files.
 

@@ -47,7 +47,8 @@ type TemplateData struct {
 	ShopName   string
 	OrderURL   string
 	// SiteURL is the scheme and host of OrderURL (no trailing slash), so a
-	// layout can reference shop assets such as `{{ .SiteURL }}/assets/logo.png`.
+	// layout can reference shop assets such as `{{ .SiteURL }}/api/assets/logo.png`
+	// (behind the bundled Caddy the API, assets included, is under /api).
 	SiteURL string
 }
 
