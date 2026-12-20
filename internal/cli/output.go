@@ -87,6 +87,12 @@ func RenderOrderDetail(w io.Writer, o *Order) error {
 			_, _ = fmt.Fprintf(w, "  - %s  %s\n", formatTime(h.CreatedAt), h.Status)
 		}
 	}
+	if len(o.Receipts) > 0 {
+		_, _ = fmt.Fprintln(w, "Receipts:")
+		for _, rc := range o.Receipts {
+			_, _ = fmt.Fprintf(w, "  - %s  %s  %s\n", formatTime(rc.CreatedAt), rc.Kind, rc.URL)
+		}
+	}
 	return nil
 }
 

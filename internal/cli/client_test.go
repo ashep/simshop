@@ -156,3 +156,36 @@ func TestClientGetStats(main *testing.T) {
 		assert.Contains(t, err.Error(), "bad gateway")
 	})
 }
+
+func TestClientAddReceipt(main *testing.T) {
+	main.Run("posts kind and url and decodes the receipt", func(t *testing.T) {
+		var body map[string]string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, http.MethodPost, r.Method)
+			assert.Equal(t, "/orders/o1/receipts", r.URL.Path)
+			assert.Equal(t, "Bearer k", r.Header.Get("Authorization"))
+			assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"r1","kind":"sale","url":"https://r.example/1","created_at":"2026-12-20T10:00:00Z"}`))
+		}))
+		defer srv.Close()
+
+		rc, err := NewClient(srv.URL, "k").AddReceipt(context.Background(), "o1", "sale", "https://r.example/1")
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"kind": "sale", "url": "https://r.example/1"}, body)
+		assert.Equal(t, OrderReceipt{ID: "r1", Kind: "sale", URL: "https://r.example/1", CreatedAt: "2026-12-20T10:00:00Z"}, *rc)
+	})
+
+	main.Run("surfaces the server reason", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"receipt already added to order o2"}`))
+		}))
+		defer srv.Close()
+
+		_, err := NewClient(srv.URL, "k").AddReceipt(context.Background(), "o1", "sale", "https://r.example/1")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "receipt already added to order o2")
+	})
+}

@@ -112,10 +112,20 @@ func TestTUI(main *testing.T) {
 	main.Run("removed shortcuts do nothing", func(t *testing.T) {
 		var patches []map[string]string
 		m := start(t, &patches)
-		for _, k := range []string{"p", "t", "d", "c"} {
+		for _, k := range []string{"p", "t", "d"} {
 			m.Update(key(k))
 			assert.Equal(t, modeList, m.mode, k)
 		}
+		assert.Empty(t, patches)
+	})
+
+	main.Run("c opens the receipt prompt and never changes status", func(t *testing.T) {
+		var patches []map[string]string
+		m := start(t, &patches)
+		m.Update(key("c"))
+		require.Equal(t, modeInput, m.mode)
+		m.Update(key("esc"))
+		assert.Equal(t, modeList, m.mode)
 		assert.Empty(t, patches)
 	})
 

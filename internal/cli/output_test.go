@@ -63,6 +63,28 @@ func TestShortID(main *testing.T) {
 }
 
 func TestRenderOrderDetail(main *testing.T) {
+	main.Run("renders receipts", func(t *testing.T) {
+		var buf bytes.Buffer
+		err := RenderOrderDetail(&buf, &Order{
+			ID: "o1", Status: "refunded", Price: 2000, Currency: "eur",
+			Receipts: []OrderReceipt{
+				{Kind: "sale", URL: "https://r.example/s1", CreatedAt: "2026-12-20T10:00:00Z"},
+				{Kind: "refund", URL: "https://r.example/r1", CreatedAt: "2026-12-21T10:00:00Z"},
+			},
+		})
+		require.NoError(t, err)
+		out := buf.String()
+		assert.Contains(t, out, "Receipts:")
+		assert.Contains(t, out, "2026-12-20 10:00:00  sale  https://r.example/s1")
+		assert.Contains(t, out, "2026-12-21 10:00:00  refund  https://r.example/r1")
+	})
+
+	main.Run("omits receipts block without receipts", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, RenderOrderDetail(&buf, &Order{ID: "o1", Status: "paid"}))
+		assert.NotContains(t, buf.String(), "Receipts:")
+	})
+
 	main.Run("renders key fields and attrs", func(t *testing.T) {
 		var buf bytes.Buffer
 		err := RenderOrderDetail(&buf, &Order{

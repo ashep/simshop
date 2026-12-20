@@ -20,6 +20,18 @@ import (
 // tuiRefreshInterval is how often the order list is reloaded in the background.
 const tuiRefreshInterval = 30 * time.Second
 
+// receiptKindOrder is the order in which receipt kinds are offered: refund
+// first, since only refund-ish statuses allow both and a refund receipt is
+// then the likely one.
+var receiptKindOrder = []string{order.ReceiptKindRefund, order.ReceiptKindSale}
+
+// Text input limits: a receipt URL may be up to the API's 500 bytes, every
+// other prompt keeps the original 200.
+const (
+	inputCharLimit   = 200
+	receiptCharLimit = 500
+)
+
 // pickerStatuses is the order in which operator targets are offered by the status picker.
 var pickerStatuses = []string{
 	"processing", "shipped", "delivered", "refund_requested", "returned", "refunded", "cancelled",
@@ -78,16 +90,32 @@ type statusMsg struct {
 	err    error
 }
 
+type receiptMsg struct {
+	id   string
+	kind string
+	err  error
+}
+
 type tickMsg time.Time
+
+// pickerPurpose says what the picker is choosing: a target status or a receipt kind.
+type pickerPurpose int
+
+const (
+	pickStatus pickerPurpose = iota
+	pickReceipt
+)
 
 // pendingChange is a status change assembled through the picker and prompts:
 // shipped asks for a tracking number first, every change then asks for an
-// optional note, and Enter on the note submits.
+// optional note, and Enter on the note submits. With receiptKind set it is a
+// receipt instead: one URL prompt, and Enter submits.
 type pendingChange struct {
 	order       Order
 	status      string
 	tracking    string
 	askTracking bool
+	receiptKind string
 }
 
 type tuiModel struct {
@@ -115,6 +143,7 @@ type tuiModel struct {
 	input       textinput.Model
 	pickerItems []string
 	pickerIdx   int
+	pickerFor   pickerPurpose
 	change      *pendingChange
 
 	screen       tuiScreen
@@ -127,7 +156,7 @@ type tuiModel struct {
 
 func newTUIModel(ctx context.Context, shop *Shop, client *Client) *tuiModel {
 	ti := textinput.New()
-	ti.CharLimit = 200
+	ti.CharLimit = inputCharLimit
 	return &tuiModel{
 		ctx:    ctx,
 		shop:   shop,
@@ -164,6 +193,13 @@ func (m *tuiModel) setStatus(c pendingChange, note string) tea.Cmd {
 	return func() tea.Msg {
 		st, err := m.client.SetStatus(m.ctx, c.order.ID, c.status, c.tracking, note)
 		return statusMsg{id: c.order.ID, status: st, err: err}
+	}
+}
+
+func (m *tuiModel) addReceipt(c pendingChange, url string) tea.Cmd {
+	return func() tea.Msg {
+		_, err := m.client.AddReceipt(m.ctx, c.order.ID, c.receiptKind, url)
+		return receiptMsg{id: c.order.ID, kind: c.receiptKind, err: err}
 	}
 }
 
@@ -224,6 +260,17 @@ func allowedTargets(current string) []string {
 	for _, s := range pickerStatuses {
 		if order.ShouldApplyOperatorTransition(current, s) {
 			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// receiptKinds lists the receipt kinds that may be attached to an order in status.
+func receiptKinds(status string) []string {
+	var out []string
+	for _, k := range receiptKindOrder {
+		if order.ReceiptAllowed(k, status) {
+			out = append(out, k)
 		}
 	}
 	return out
@@ -302,13 +349,43 @@ func (m *tuiModel) openPicker() {
 	m.prevMode = m.mode
 	m.pickerItems = targets
 	m.pickerIdx = 0
+	m.pickerFor = pickStatus
 	m.mode = modePicker
+}
+
+// openReceipt starts attaching a receipt to the selected order: straight to the
+// URL prompt when its status allows one kind, through a kind picker when both.
+func (m *tuiModel) openReceipt() {
+	o, ok := m.selected()
+	if !ok {
+		return
+	}
+	kinds := receiptKinds(o.Status)
+	switch len(kinds) {
+	case 0:
+		m.setFlash("no receipts allowed in "+o.Status, true)
+	case 1:
+		m.prevMode = m.mode
+		m.change = &pendingChange{order: o, receiptKind: kinds[0]}
+		m.startPrompt()
+	default:
+		m.prevMode = m.mode
+		m.pickerItems = kinds
+		m.pickerIdx = 0
+		m.pickerFor = pickReceipt
+		m.mode = modePicker
+	}
 }
 
 func (m *tuiModel) startPrompt() {
 	m.mode = modeInput
 	m.input.Reset()
-	if m.change.askTracking {
+	m.input.CharLimit = inputCharLimit
+	if m.change.receiptKind != "" {
+		m.input.CharLimit = receiptCharLimit
+		m.input.Placeholder = m.change.receiptKind + " receipt URL"
+		m.input.Prompt = "receipt › "
+	} else if m.change.askTracking {
 		m.input.Placeholder = "Nova Poshta waybill number"
 		m.input.Prompt = "tracking › "
 		m.input.SetValue(deref(m.change.order.TrackingNumber))
@@ -323,6 +400,7 @@ func (m *tuiModel) startPrompt() {
 func (m *tuiModel) closePanel() {
 	m.mode = m.prevMode
 	m.change = nil
+	m.input.CharLimit = inputCharLimit
 	m.input.Blur()
 	m.clampScroll()
 }
@@ -382,6 +460,15 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loading = true
 		return m, m.load()
 
+	case receiptMsg:
+		if msg.err != nil {
+			m.setFlash(fmt.Sprintf("%s: %v", shortID(msg.id), msg.err), true)
+			return m, nil
+		}
+		m.setFlash(fmt.Sprintf("%s %s receipt added", shortID(msg.id), msg.kind), false)
+		m.loading = true
+		return m, m.load()
+
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
@@ -425,6 +512,9 @@ func (m *tuiModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.load()
 	case "s":
 		m.openPicker()
+		return m, nil
+	case "c":
+		m.openReceipt()
 		return m, nil
 	case "y":
 		if o, ok := m.selected(); ok {
@@ -528,8 +618,12 @@ func (m *tuiModel) handlePickerKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.closePanel()
 			return m, nil
 		}
-		target := m.pickerItems[m.pickerIdx]
-		m.change = &pendingChange{order: o, status: target, askTracking: target == "shipped"}
+		item := m.pickerItems[m.pickerIdx]
+		if m.pickerFor == pickReceipt {
+			m.change = &pendingChange{order: o, receiptKind: item}
+		} else {
+			m.change = &pendingChange{order: o, status: item, askTracking: item == "shipped"}
+		}
 		m.startPrompt()
 	}
 	return m, nil
@@ -542,6 +636,16 @@ func (m *tuiModel) handleInputKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter":
 		val := strings.TrimSpace(m.input.Value())
+		if m.change.receiptKind != "" {
+			if val == "" {
+				m.setFlash("receipt URL is required", true)
+				return m, nil
+			}
+			c := *m.change
+			m.closePanel()
+			m.setFlash(fmt.Sprintf("%s ← %s receipt…", shortID(c.order.ID), c.receiptKind), false)
+			return m, m.addReceipt(c, val)
+		}
 		if m.change.askTracking {
 			if val == "" {
 				m.setFlash("tracking number is required for shipped", true)

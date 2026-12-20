@@ -297,6 +297,9 @@ func (m *tuiModel) viewPanel() string {
 		lines := []string{
 			"Move " + styleDim.Render(shortID(o.ID)) + " from " + statusStyle(o.Status).Render(o.Status) + " to:",
 		}
+		if m.pickerFor == pickReceipt {
+			lines[0] = "Receipt for " + styleDim.Render(shortID(o.ID)) + " (" + statusStyle(o.Status).Render(o.Status) + "):"
+		}
 		for i, s := range m.pickerItems {
 			cursor := "  "
 			if i == m.pickerIdx {
@@ -307,6 +310,11 @@ func (m *tuiModel) viewPanel() string {
 		return stylePanel.Width(m.width - 2).Render(strings.Join(lines, "\n"))
 	case modeInput:
 		c := m.change
+		if c.receiptKind != "" {
+			title := "Add " + c.receiptKind + " receipt to " + styleDim.Render(shortID(c.order.ID)) + " " +
+				statusStyle(c.order.Status).Render(c.order.Status)
+			return stylePanel.Width(m.width - 2).Render(title + "\n" + m.input.View())
+		}
 		title := "Set " + styleDim.Render(shortID(c.order.ID)) + " " + statusStyle(c.order.Status).Render(c.order.Status) +
 			" → " + statusStyle(c.status).Render(c.status)
 		if c.tracking != "" {
@@ -346,13 +354,13 @@ func (m *tuiModel) viewKeys() string {
 		hints = []hint{{"enter", "confirm"}, {"esc", "cancel"}}
 	case modeDetail:
 		hints = []hint{
-			{"esc", "back"}, {"↑↓", "scroll"}, {"J/K", "next/prev"}, {"s", "status…"}, {"y", "copy id"}, {"r", "refresh"},
-			{"tab", "dashboard"},
+			{"esc", "back"}, {"↑↓", "scroll"}, {"J/K", "next/prev"}, {"s", "status…"}, {"c", "receipt…"}, {"y", "copy id"},
+			{"r", "refresh"}, {"tab", "dashboard"},
 		}
 	default:
 		hints = []hint{
-			{"enter", "open"}, {"/", "search"}, {"s", "status…"}, {"a", "active/all"}, {"y", "copy id"}, {"r", "refresh"},
-			{"tab", "dashboard"}, {"q", "quit"},
+			{"enter", "open"}, {"/", "search"}, {"s", "status…"}, {"c", "receipt…"}, {"a", "active/all"}, {"y", "copy id"},
+			{"r", "refresh"}, {"tab", "dashboard"}, {"q", "quit"},
 		}
 	}
 	parts := make([]string, len(hints))
@@ -420,6 +428,14 @@ func renderDetail(o Order, width int) string {
 		for _, inv := range o.Invoices {
 			b.WriteString(styleDim.Render(inv.Provider) + "  " + inv.ID + "  " +
 				styleMoney.Render(formatPrice(inv.Amount, inv.Currency)) + "  " + styleDim.Render(inv.PageURL) + "\n")
+		}
+	}
+
+	if len(o.Receipts) > 0 {
+		b.WriteString(styleSection.Render("Receipts") + "\n")
+		for _, rc := range o.Receipts {
+			b.WriteString(styleValue.Render(fit(rc.Kind, 7)) + " " + styleDim.Render(formatTime(rc.CreatedAt)) + "  " +
+				rc.URL + "\n")
 		}
 	}
 

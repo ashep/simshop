@@ -36,6 +36,14 @@ type OrderInvoice struct {
 	Currency string `json:"currency"`
 }
 
+// OrderReceipt is one fiscal receipt link attached to an order.
+type OrderReceipt struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	URL       string `json:"url"`
+	CreatedAt string `json:"created_at"`
+}
+
 // OrderItem mirrors the API OrderItem schema: Price is the unit price before
 // discount, Discount the line's promo discount.
 type OrderItem struct {
@@ -89,6 +97,7 @@ type Order struct {
 	Items           []OrderItem         `json:"items"`
 	History         []OrderHistoryEntry `json:"history"`
 	Invoices        []OrderInvoice      `json:"invoices"`
+	Receipts        []OrderReceipt      `json:"receipts"`
 }
 
 // Client is a thin Bearer-authenticated HTTP client for the simshop API.
@@ -181,6 +190,36 @@ func (c *Client) SetStatus(ctx context.Context, id, status, tracking, note strin
 		return "", fmt.Errorf("decode response: %w", err)
 	}
 	return out.Status, nil
+}
+
+// AddReceipt attaches a receipt of kind ("sale" or "refund") with url to an
+// order. The server decides whether the order's status allows the kind and
+// rejects a URL already attached to any order.
+func (c *Client) AddReceipt(ctx context.Context, id, kind, url string) (*OrderReceipt, error) {
+	b, err := json.Marshal(map[string]string{"kind": kind, "url": url})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/orders/"+id+"/receipts", bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request add receipt: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return nil, apiError(resp)
+	}
+	var rc OrderReceipt
+	if err := json.NewDecoder(resp.Body).Decode(&rc); err != nil {
+		return nil, fmt.Errorf("decode response: %w", err)
+	}
+	return &rc, nil
 }
 
 // StatsDay is the visit count for one calendar day.
