@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ashep/simshop/internal/order"
 )
@@ -29,13 +30,19 @@ func toOrderReceiptResponse(rc order.Receipt) orderReceiptResponse {
 	return orderReceiptResponse{ID: rc.ID, Kind: rc.Kind, URL: rc.URL, CreatedAt: rc.CreatedAt}
 }
 
-// validReceiptURL reports whether s is an absolute http(s) URL with a host.
+// validReceiptURL reports whether s is an absolute http(s) URL with a host
+// name. Whitespace anywhere is rejected: url.Parse accepts a space in the
+// path, but the email's Markdown link then renders as plain text — and the
+// TUI turns a pasted line break into a space.
 func validReceiptURL(s string) bool {
+	if strings.ContainsFunc(s, unicode.IsSpace) {
+		return false
+	}
 	u, err := url.Parse(s)
 	if err != nil {
 		return false
 	}
-	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
 // AddOrderReceipt attaches a fiscal receipt link to an order. Authentication

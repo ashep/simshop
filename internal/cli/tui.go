@@ -25,11 +25,12 @@ const tuiRefreshInterval = 30 * time.Second
 // then the likely one.
 var receiptKindOrder = []string{order.ReceiptKindRefund, order.ReceiptKindSale}
 
-// Text input limits: a receipt URL may be up to the API's 500 bytes, every
-// other prompt keeps the original 200.
+// Text input limits: the receipt prompt has none (0), so an over-long paste
+// reaches the server and is rejected there ("url too long") instead of being
+// silently cut into a broken link; every other prompt keeps the original 200.
 const (
 	inputCharLimit   = 200
-	receiptCharLimit = 500
+	receiptCharLimit = 0
 )
 
 // pickerStatuses is the order in which operator targets are offered by the status picker.
@@ -370,6 +371,9 @@ func (m *tuiModel) openReceipt() {
 		m.startPrompt()
 	default:
 		m.prevMode = m.mode
+		// Pin the order now: a background refresh may move the cursor while the picker is open,
+		// and a receipt can't be taken back from the wrong order.
+		m.change = &pendingChange{order: o}
 		m.pickerItems = kinds
 		m.pickerIdx = 0
 		m.pickerFor = pickReceipt
@@ -620,6 +624,9 @@ func (m *tuiModel) handlePickerKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		item := m.pickerItems[m.pickerIdx]
 		if m.pickerFor == pickReceipt {
+			if m.change != nil {
+				o = m.change.order // pinned by openReceipt
+			}
 			m.change = &pendingChange{order: o, receiptKind: item}
 		} else {
 			m.change = &pendingChange{order: o, status: item, askTracking: item == "shipped"}

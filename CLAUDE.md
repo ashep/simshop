@@ -59,7 +59,8 @@ Commands: `order list [--status csv]`, `order get <id>`, `order set-status <stat
   directly (that package is stdlib-only) — don't copy the transition map into `cli`. Tests drive the model by feeding `Update` and running returned cmds; never run `Init()`'s batch — it
   contains the 30s refresh tick and blocks.
   The picker serves two purposes (`pickerFor`: status target or receipt kind) — Enter on a receipt kind must never
-  PATCH a status. `c` (receipt) was once a removed per-status shortcut (cancel); it is now the approved receipt key.
+  PATCH a status, and the receipt's order is pinned in `m.change` when the picker opens (a 30s refresh can move the
+  cursor; a receipt can't be taken back). The receipt prompt has no `CharLimit` (textinput truncates pastes silently). `c` (receipt) was once a removed per-status shortcut (cancel); it is now the approved receipt key.
   The dashboard screen (`tui_dashboard.go`, `tab` toggles orders⇄dashboard) is a second screen in the same model; it
   reloads `GET /stats` on every `tab` into it (`openDashboard` → `loadStats`) and drops a `statsMsg` whose period no
   longer matches (stale reply after `p`).
@@ -242,6 +243,8 @@ the shared Monobank stub rely on it returning a distinct `invoiceId` per call (d
 `Writer.AddReceipt` (on `OperatorWriter`, not a new `NewService` arg — that has ~55 call sites): row lock →
 `order.ReceiptAllowed` → URL lookup across **all** orders → insert; the unique index on `order_receipts.url` is the
 backstop for a concurrent add (23505 → `*order.DuplicateReceiptError`). Append-only by design (no edit/delete).
+`validReceiptURL` rejects any whitespace: `url.Parse` accepts a space in the path, goldmark then renders the email
+link as plain text, and the TUI turns a pasted line break into a space.
 
 `Writer.UpdateStatusByOperator` writes `tracking_number` write-once via a `CASE WHEN` SQL guard (defense-in-depth;
 handler already enforces "tracking required iff `shipped`").

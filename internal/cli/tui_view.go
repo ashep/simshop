@@ -297,7 +297,8 @@ func (m *tuiModel) viewPanel() string {
 		lines := []string{
 			"Move " + styleDim.Render(shortID(o.ID)) + " from " + statusStyle(o.Status).Render(o.Status) + " to:",
 		}
-		if m.pickerFor == pickReceipt {
+		if m.pickerFor == pickReceipt && m.change != nil {
+			o = m.change.order
 			lines[0] = "Receipt for " + styleDim.Render(shortID(o.ID)) + " (" + statusStyle(o.Status).Render(o.Status) + "):"
 		}
 		for i, s := range m.pickerItems {

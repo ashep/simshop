@@ -173,6 +173,40 @@ func TestTUIReceipts(main *testing.T) {
 		assert.Equal(t, long, s.posts[0].body["url"])
 	})
 
+	main.Run("receipt prompt never truncates a paste", func(t *testing.T) {
+		s := &server{}
+		m := start(t, s)
+		selectOrder(t, m, paidID)
+		m.Update(key("c"))
+		long := "https://r.example/" + strings.Repeat("b", 600)
+		typeText(m, long)
+		submit(m)
+		require.Len(t, s.posts, 1)
+		assert.Equal(t, long, s.posts[0].body["url"], "the server, not the prompt, rejects over-long URLs")
+	})
+
+	main.Run("kind picker keeps its order when a refresh moves the cursor", func(t *testing.T) {
+		s := &server{}
+		m := start(t, s)
+		selectOrder(t, m, refundedID)
+		m.Update(key("c"))
+		require.Equal(t, modePicker, m.mode)
+		// A background refresh drops the refunded order from the visible list; the cursor falls to row 0.
+		var rest []Order
+		for _, o := range orders {
+			if o.ID != refundedID {
+				rest = append(rest, o)
+			}
+		}
+		m.Update(ordersMsg{orders: rest})
+		require.NotEqual(t, refundedID, m.visible[m.cursor].ID)
+		m.Update(key("enter"))
+		typeText(m, "https://r.example/after-refresh")
+		submit(m)
+		require.Len(t, s.posts, 1)
+		assert.Equal(t, "/orders/"+refundedID+"/receipts", s.posts[0].path)
+	})
+
 	main.Run("status prompt keeps its limit after a receipt", func(t *testing.T) {
 		m := start(t, &server{})
 		selectOrder(t, m, paidID)

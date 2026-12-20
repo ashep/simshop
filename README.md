@@ -676,7 +676,7 @@ only when it is set.
 ```
 
 - `kind` — `sale` (after payment) or `refund` (when the money goes back).
-- `url` — trimmed, then must be an absolute `http(s)` URL with a host; max 500 characters.
+- `url` — trimmed, then must be an absolute `http(s)` URL with a host and no whitespace inside; max 500 characters.
 
 A `sale` receipt needs the order in `paid`, `processing`, `shipped`, `delivered`, `refund_requested`, `returned` or
 `refunded`; a `refund` receipt needs `refund_requested`, `returned` or `refunded`. The check runs under a row lock.

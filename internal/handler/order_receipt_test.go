@@ -62,7 +62,10 @@ func TestAddOrderReceipt(main *testing.T) {
 		assert.Equal(t, http.StatusCreated, w.Code)
 	})
 
-	for _, bad := range []string{"ftp://r.example/1", "https://", "not a url", "javascript:alert(1)", ""} {
+	for _, bad := range []string{
+		"ftp://r.example/1", "https://", "not a url", "javascript:alert(1)", "",
+		"https://r.example/a b", "https://a.example/x https://b.example/y", "https://r.example/a\\tb", "https://:443/x",
+	} {
 		main.Run("InvalidURL/"+bad, func(t *testing.T) {
 			svc := &orderServiceMock{}
 			w := doRequest(t, svc, `{"kind":"sale","url":"`+bad+`"}`)
