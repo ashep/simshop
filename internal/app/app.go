@@ -188,7 +188,8 @@ func Run(rt *runner.Runtime[Config]) error {
 		orderNotifier = order.NewMultiNotifier(notifiers...)
 	}
 
-	// orderdb.Writer satisfies Writer, InvoiceWriter, InvoiceEventWriter, and OperatorWriter.
+	// orderdb.Writer satisfies Writer, InvoiceWriter, InvoiceEventWriter, and OperatorWriter (status changes
+	// and receipts).
 	orderSvc := order.NewService(ordersWriter, ordersReader, ordersWriter, ordersWriter, ordersWriter, orderNotifier)
 
 	openAPI, err := openapi.New(api.Spec)
@@ -266,6 +267,8 @@ func Run(rt *runner.Runtime[Config]) error {
 		srv.HandleFunc("GET /orders", corsMw(apiKeyMw(openapiMw(hdl.ListOrders))))
 		srv.HandleFunc("OPTIONS /orders/{id}/status", corsMw(nop))
 		srv.HandleFunc("PATCH /orders/{id}/status", corsMw(apiKeyMw(openapiMw(hdl.UpdateOrderStatus))))
+		srv.HandleFunc("OPTIONS /orders/{id}/receipts", corsMw(nop))
+		srv.HandleFunc("POST /orders/{id}/receipts", corsMw(apiKeyMw(openapiMw(hdl.AddOrderReceipt))))
 		if cfEnabled {
 			srv.HandleFunc("OPTIONS /stats", corsMw(nop))
 			srv.HandleFunc("GET /stats", corsMw(apiKeyMw(openapiMw(hdl.ServeStats))))

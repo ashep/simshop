@@ -33,6 +33,7 @@ type orderRecordResponse struct {
 	Items           []orderItemResponse    `json:"items"`
 	History         []orderHistoryResponse `json:"history"`
 	Invoices        []orderInvoiceResponse `json:"invoices"`
+	Receipts        []orderReceiptResponse `json:"receipts"`
 }
 
 type orderItemResponse struct {
@@ -144,6 +145,10 @@ func toOrderRecordResponse(rec order.Record) orderRecordResponse {
 			Currency: inv.Currency,
 		}
 	}
+	receipts := make([]orderReceiptResponse, len(rec.Receipts))
+	for i, rc := range rec.Receipts {
+		receipts[i] = toOrderReceiptResponse(rc)
+	}
 	resp := orderRecordResponse{
 		ID:             rec.ID,
 		Status:         rec.Status,
@@ -166,6 +171,7 @@ func toOrderRecordResponse(rec order.Record) orderRecordResponse {
 		Items:          items,
 		History:        history,
 		Invoices:       invoices,
+		Receipts:       receipts,
 	}
 	if rec.Promo != nil {
 		code, percent, discount := rec.Promo.Code, rec.Promo.Percent, rec.Promo.Discount

@@ -435,6 +435,60 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /orders/{id}/receipts:
+    post:
+      operationId: addOrderReceipt
+      description: >-
+        Attaches a fiscal receipt link to an order and emails it to the customer. A `sale` receipt needs a paid order
+        (paid or any later status except cancelled); a `refund` receipt needs refund_requested, returned or refunded.
+        A URL already attached to any order is rejected.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderReceiptCreateRequest'
+      responses:
+        "201":
+          description: Receipt attached
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderReceipt'
+        "400":
+          description: Invalid request (e.g. the URL is not http(s) with a host)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Missing or invalid API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Order not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The order's status doesn't allow this kind, or the URL is already attached to an order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -815,6 +869,43 @@ components:
           type: string
       additionalProperties: false
 
+    OrderReceiptCreateRequest:
+      type: object
+      required:
+        - kind
+        - url
+      properties:
+        kind:
+          type: string
+          enum:
+            - sale
+            - refund
+        url:
+          type: string
+          maxLength: 500
+      additionalProperties: false
+
+    OrderReceipt:
+      type: object
+      required:
+        - id
+        - kind
+        - url
+        - created_at
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+            - sale
+            - refund
+        url:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
     Stats:
       type: object
       required:
@@ -1167,6 +1258,7 @@ components:
         - items
         - history
         - invoices
+        - receipts
       properties:
         id:
           type: string
@@ -1234,3 +1326,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/OrderInvoice'
+        receipts:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderReceipt'

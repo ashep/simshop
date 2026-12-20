@@ -53,6 +53,12 @@ func (m *orderServiceMock) UpdateStatus(
 	return args.Bool(0), args.Error(1)
 }
 
+func (m *orderServiceMock) AddReceipt(ctx context.Context, orderID, kind, url string) (order.Receipt, error) {
+	args := m.Called(ctx, orderID, kind, url)
+	v, _ := args.Get(0).(order.Receipt)
+	return v, args.Error(1)
+}
+
 type monobankClientMock struct{ mock.Mock }
 
 func (m *monobankClientMock) CreateInvoice(ctx context.Context, req monobank.CreateInvoiceRequest) (*monobank.CreateInvoiceResponse, error) {

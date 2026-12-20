@@ -29,6 +29,7 @@ type orderService interface {
 	GetStatus(ctx context.Context, orderID string) (string, error)
 	UpdateStatus(ctx context.Context, orderID, target, note, trackingNumber string) (bool, error)
 	RecordInvoiceEvent(ctx context.Context, evt order.InvoiceEvent) error
+	AddReceipt(ctx context.Context, orderID, kind, url string) (order.Receipt, error)
 }
 
 type monobankClient interface {
