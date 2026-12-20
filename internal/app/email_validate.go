@@ -8,12 +8,14 @@ import (
 	"github.com/ashep/simshop/internal/resend"
 )
 
-// notifyStatuses lists the order statuses whose templates are required at
-// startup when Resend is enabled. Kept in sync with internal/resend's
-// notifyStatuses; duplicating here avoids importing internal state and gives
-// the validator a single source of "what we promise the customer."
+// notifyStatuses lists the email templates required at startup when Resend is
+// enabled: every customer-facing order status plus the two receipt emails.
+// Kept in sync with internal/resend's notifyStatuses and receiptTemplates;
+// duplicating here avoids importing internal state and gives the validator a
+// single source of "what we promise the customer."
 var notifyStatuses = []string{
 	"paid", "processing", "shipped", "delivered", "refund_requested", "refunded",
+	"receipt", "refund_receipt",
 }
 
 // validateEmailTemplates fails if `en.md` is missing for any of the

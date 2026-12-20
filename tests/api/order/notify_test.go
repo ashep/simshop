@@ -41,6 +41,12 @@ func writePaidTemplate(t *testing.T, dataDir string) {
 		require.NoError(t, os.WriteFile(filepath.Join(sd, "en.md"),
 			[]byte("---\nsubject: "+st+"\n---\nbody"), 0644))
 	}
+	for _, name := range []string{"receipt", "refund_receipt"} {
+		sd := filepath.Join(dataDir, "emails", name)
+		require.NoError(t, os.MkdirAll(sd, 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(sd, "en.md"),
+			[]byte("---\nsubject: "+name+" {{ .OrderShortID }}\n---\nReceipt: {{ .ReceiptURL }}\n"), 0644))
+	}
 }
 
 type recordedEmail struct {
@@ -89,8 +95,39 @@ func TestCreateOrder_ResendEmail(main *testing.T) {
 		cfg.Mail.From = "orders@shop.example"
 		cfg.Mail.OrderURL = "https://shop.example/order?id={id}"
 		cfg.RateLimit = -1
+		cfg.Server.APIKey = operatorAPIKey
 	})
 	a.Start()
+
+	main.Run("ReceiptSendsEmail", func(t *testing.T) {
+		truncateOrders(t, a.DSN())
+		recvMu.Lock()
+		recv = nil
+		recvMu.Unlock()
+
+		id := seedOrderInStatus(t, a.DSN(), "refunded", "en")
+		code, _ := postReceipt(t, a, id, operatorAPIKey, "refund", "https://r.example/refund-77")
+		require.Equal(t, http.StatusCreated, code)
+
+		require.Eventually(t, func() bool {
+			recvMu.Lock()
+			defer recvMu.Unlock()
+			return len(recv) == 1
+		}, 3*time.Second, 50*time.Millisecond, "expected 1 resend email")
+
+		// The same link again is rejected and sends nothing.
+		code, _ = postReceipt(t, a, id, operatorAPIKey, "refund", "https://r.example/refund-77")
+		require.Equal(t, http.StatusConflict, code)
+		time.Sleep(300 * time.Millisecond)
+
+		recvMu.Lock()
+		defer recvMu.Unlock()
+		require.Len(t, recv, 1)
+		assert.Equal(t, []string{"c@e"}, recv[0].To)
+		assert.Equal(t, "refund_receipt "+id[:13], recv[0].Subject)
+		assert.Contains(t, recv[0].Text, "Receipt: https://r.example/refund-77")
+		assert.Contains(t, recv[0].HTML, "https://r.example/refund-77")
+	})
 
 	main.Run("PaidWebhookSendsEmail", func(t *testing.T) {
 		truncateOrders(t, a.DSN())

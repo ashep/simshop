@@ -67,18 +67,20 @@ type fakeShop struct{ names map[string]string }
 func (f *fakeShop) Name(lang string) string { return f.names[lang] }
 
 type fakeTemplates struct {
-	subject  string
-	html     string
-	text     string
-	err      error
-	lastData TemplateData
-	mu       sync.Mutex
+	subject    string
+	html       string
+	text       string
+	err        error
+	lastData   TemplateData
+	lastStatus string
+	mu         sync.Mutex
 }
 
-func (f *fakeTemplates) Render(_, _ string, data TemplateData) (string, string, string, error) {
+func (f *fakeTemplates) Render(status, _ string, data TemplateData) (string, string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastData = data
+	f.lastStatus = status
 	if f.err != nil {
 		return "", "", "", f.err
 	}
@@ -114,6 +116,52 @@ func sampleRecord() *order.Record {
 }
 
 func TestNotifier(main *testing.T) {
+	for _, c := range []struct{ kind, template string }{
+		{order.ReceiptKindSale, "receipt"},
+		{order.ReceiptKindRefund, "refund_receipt"},
+	} {
+		main.Run("Receipt/"+c.kind, func(t *testing.T) {
+			send := &fakeSender{}
+			rec := sampleRecord()
+			tpl := &fakeTemplates{subject: "Receipt", html: "<p/>", text: "x"}
+			n := newTestNotifier(t, send, &fakeReader{rec: rec}, tpl)
+			n.Start()
+			defer n.Stop()
+			n.Notify(context.Background(), order.NotificationEvent{
+				OrderID: rec.ID,
+				Receipt: &order.Receipt{ID: "r1", Kind: c.kind, URL: "https://r.example/1"},
+			})
+
+			require.Eventually(t, func() bool { return len(send.snapshot()) == 1 }, time.Second, 10*time.Millisecond)
+			assert.Equal(t, "buyer@example.com", send.snapshot()[0].To)
+			tpl.mu.Lock()
+			defer tpl.mu.Unlock()
+			assert.Equal(t, c.template, tpl.lastStatus)
+			assert.Equal(t, "https://r.example/1", tpl.lastData.ReceiptURL)
+			assert.Equal(t, "", tpl.lastData.StatusNote)
+			assert.Equal(t, "49.00 USD", tpl.lastData.Total)
+		})
+	}
+
+	main.Run("ReceiptUnknownKindDropped", func(t *testing.T) {
+		send := &fakeSender{}
+		rec := sampleRecord()
+		tpl := &fakeTemplates{subject: "s", html: "<p/>", text: "x"}
+		n := newTestNotifier(t, send, &fakeReader{rec: rec}, tpl)
+		n.Start()
+		defer n.Stop()
+		n.Notify(context.Background(), order.NotificationEvent{
+			OrderID: rec.ID, Receipt: &order.Receipt{Kind: "gift", URL: "https://r.example/1"},
+		})
+		n.Notify(context.Background(), order.NotificationEvent{OrderID: rec.ID, Status: "paid"})
+
+		require.Eventually(t, func() bool { return len(send.snapshot()) == 1 }, time.Second, 10*time.Millisecond)
+		tpl.mu.Lock()
+		defer tpl.mu.Unlock()
+		assert.Equal(t, "paid", tpl.lastStatus)
+		assert.Equal(t, "", tpl.lastData.ReceiptURL)
+	})
+
 	main.Run("DispatchesPaid", func(t *testing.T) {
 		send := &fakeSender{}
 		rd := &fakeReader{rec: sampleRecord()}

@@ -12,8 +12,25 @@ import (
 
 func TestValidateEmailTemplates(main *testing.T) {
 	main.Run("AllStatusesPresent", func(t *testing.T) {
-		store := buildStore(t, []string{"paid", "processing", "shipped", "delivered", "refund_requested", "refunded"})
+		store := buildStore(t, []string{"paid", "processing", "shipped", "delivered", "refund_requested", "refunded",
+			"receipt", "refund_receipt"})
 		require.NoError(t, validateEmailTemplates(store))
+	})
+
+	main.Run("MissingReceiptErrors", func(t *testing.T) {
+		store := buildStore(t, []string{"paid", "processing", "shipped", "delivered", "refund_requested", "refunded",
+			"refund_receipt"})
+		err := validateEmailTemplates(store)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "emails/receipt")
+	})
+
+	main.Run("MissingRefundReceiptErrors", func(t *testing.T) {
+		store := buildStore(t, []string{"paid", "processing", "shipped", "delivered", "refund_requested", "refunded",
+			"receipt"})
+		err := validateEmailTemplates(store)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "emails/refund_receipt")
 	})
 
 	main.Run("NilStoreErrors", func(t *testing.T) {

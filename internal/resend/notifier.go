@@ -42,6 +42,13 @@ var notifyStatuses = map[string]bool{
 	"refunded":         true,
 }
 
+// receiptTemplates maps a receipt kind to the template directory of its
+// customer email. Kept in sync with internal/app/email_validate.go.
+var receiptTemplates = map[string]string{
+	order.ReceiptKindSale:   "receipt",
+	order.ReceiptKindRefund: "refund_receipt",
+}
+
 // emailSender is the slice of *Client that Notifier needs. Defined as an
 // interface so tests can substitute a recording fake without an httptest
 // server.
@@ -176,7 +183,19 @@ func (n *Notifier) run() {
 }
 
 func (n *Notifier) handle(evt order.NotificationEvent) {
-	if !notifyStatuses[evt.Status] {
+	// tmpl is the emails/<tmpl>/<lang>.md directory: the status for a
+	// status event, the receipt kind's template for a receipt event.
+	tmpl := evt.Status
+	if evt.Receipt != nil {
+		var ok bool
+		if tmpl, ok = receiptTemplates[evt.Receipt.Kind]; !ok {
+			n.log.Error().
+				Str("order_id", evt.OrderID).
+				Str("receipt_kind", evt.Receipt.Kind).
+				Msg("resend notifier: unknown receipt kind, dropping")
+			return
+		}
+	} else if !notifyStatuses[evt.Status] {
 		return
 	}
 
@@ -200,11 +219,11 @@ func (n *Notifier) handle(evt order.NotificationEvent) {
 	}
 
 	data := n.buildData(rec, evt)
-	subject, html, text, err := n.templates.Render(evt.Status, rec.Lang, data)
+	subject, html, text, err := n.templates.Render(tmpl, rec.Lang, data)
 	if err != nil {
 		n.log.Error().Err(err).
 			Str("order_id", evt.OrderID).
-			Str("order_status", evt.Status).
+			Str("template", tmpl).
 			Str("template_lang", rec.Lang).
 			Msg("resend notifier: template render failed")
 		return
@@ -253,6 +272,11 @@ func (n *Notifier) buildData(rec *order.Record, evt order.NotificationEvent) Tem
 		subtotal = formatMoney(rec.Price + rec.Promo.Discount)
 	}
 
+	var receiptURL string
+	if evt.Receipt != nil {
+		receiptURL = evt.Receipt.URL
+	}
+
 	orderURL := strings.ReplaceAll(n.orderURL, "{id}", rec.ID)
 	var siteURL string
 	if u, err := url.Parse(orderURL); err == nil && u.Scheme != "" && u.Host != "" {
@@ -271,6 +295,7 @@ func (n *Notifier) buildData(rec *order.Record, evt order.NotificationEvent) Tem
 		Subtotal:        subtotal,
 		StatusNote:      evt.Note,
 		TrackingNumber:  evt.TrackingNumber,
+		ReceiptURL:      receiptURL,
 		ShopName:        shopName,
 		OrderURL:        orderURL,
 		SiteURL:         siteURL,

@@ -150,6 +150,28 @@ func newTestNotifierWithProducts(t *testing.T, sender messageSender, reader orde
 }
 
 func TestNotifier(main *testing.T) {
+	main.Run("ReceiptEventSkipped", func(t *testing.T) {
+		r := newFakeReader()
+		r.put(sampleRecord())
+		s := &fakeSender{}
+		n := newTestNotifier(t, s, r)
+
+		n.Notify(context.Background(), order.NotificationEvent{
+			OrderID: "018f4e3a-0000-7000-8000-000000000001",
+			Receipt: &order.Receipt{Kind: order.ReceiptKindSale, URL: "https://r.example/1"},
+		})
+		n.Notify(context.Background(), order.NotificationEvent{
+			OrderID: "018f4e3a-0000-7000-8000-000000000001",
+			Status:  "new",
+		})
+
+		got := waitForCalls(t, s, 1, time.Second)
+		time.Sleep(50 * time.Millisecond) // a second (receipt) message would have arrived by now
+		got = s.snapshot()
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].text, "*New order*")
+	})
+
 	main.Run("NewOrderHappyPath", func(t *testing.T) {
 		r := newFakeReader()
 		r.put(sampleRecord())

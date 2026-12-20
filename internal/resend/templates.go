@@ -41,8 +41,11 @@ type TemplateData struct {
 	Subtotal        string
 	StatusNote      string
 	TrackingNumber  string
-	ShopName        string
-	OrderURL        string
+	// ReceiptURL is the receipt link on a receipt email (templates
+	// "receipt" and "refund_receipt"); empty on status emails.
+	ReceiptURL string
+	ShopName   string
+	OrderURL   string
 	// SiteURL is the scheme and host of OrderURL (no trailing slash), so a
 	// layout can reference shop assets such as `{{ .SiteURL }}/assets/logo.png`.
 	SiteURL string

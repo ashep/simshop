@@ -136,6 +136,10 @@ func (n *Notifier) run() {
 }
 
 func (n *Notifier) handle(evt order.NotificationEvent) {
+	if evt.Receipt != nil {
+		return // the operator attached the receipt themselves; nothing to tell them
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), sendTimeout*maxRetries+5*time.Second)
 	defer cancel()
 

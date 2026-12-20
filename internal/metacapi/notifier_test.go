@@ -169,6 +169,15 @@ func TestNotifier(main *testing.T) {
 		assert.Empty(t, ud.ClientUserAgent)
 	})
 
+	main.Run("ReceiptEventIgnored", func(t *testing.T) {
+		rec := sampleRecord()
+		s := &fakeSender{}
+		runNotifier(t, rec, s, order.NotificationEvent{
+			OrderID: rec.ID, Receipt: &order.Receipt{Kind: order.ReceiptKindRefund, URL: "https://r.example/1"},
+		})
+		assert.Empty(t, s.calls)
+	})
+
 	main.Run("OtherStatusesIgnored", func(t *testing.T) {
 		rec := sampleRecord()
 		s := &fakeSender{}
